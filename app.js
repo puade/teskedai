@@ -404,7 +404,7 @@ let lastOrder = null;
 // SEMENTARA: uji tiap syarat aturan satu per satu untuk mencari penyebab penolakan
 async function testRules() {
   const gagal = [];
-  for (const step of ["kolom", "bayar", "nama", "harga", "biaya", "meja", "anggota", "buka"]) {
+  for (const step of ["kolom", "bayar", "nama", "harga", "biaya", "meja", "anggota", "buka", "versi3", "harga+bayar", "tanpaharga", "semua"]) {
     try { await db.collection("diag/" + step + "/t").add(lastOrder); }
     catch (e) { gagal.push(e.code === "permission-denied" ? step : step + ":" + e.code); }
   }
