@@ -229,7 +229,8 @@ function renderCartBar(bump) {
   if (bump) { bar.classList.remove("bump"); void bar.offsetWidth; bar.classList.add("bump"); }
 }
 
-const MAX_LINES = 12, MAX_QTY = 99; // sama dengan batas di firestore.rules
+const MAX_LINES = 15, MAX_QTY = 99; // jenis menu per keranjang
+const PER_ORDER = 8; // batas yang lolos di server per pesanan; lebih dari ini dipecah otomatis
 function changeQty(id, delta) {
   if (delta > 0 && isSold(id)) { toast("Stok menu ini habis.", "warn", "info"); return; }
   if (delta > 0 && !Session.canOrder()) { toast(Session.blockText(), "warn", "info"); return; }
@@ -414,60 +415,77 @@ async function placeOrder(when) {
   const awal = pc.mode === "awal" || (pc.mode === "pilih" && when === "now");
   const nanti = pc.mode === "akhir" || (pc.mode === "pilih" && when === "later"); // masuk tagihan meja
   if (awal && !state.payMethod) { toast("Pilih metode pembayaran.", "warn", "info"); return; }
+  if (awal && entries.length > PER_ORDER) {
+    toast(pc.mode === "pilih" ? `Bayar Sekarang maksimal ${PER_ORDER} jenis menu. Pilih Bayar Nanti, atau kurangi keranjang.` : `Maksimal ${PER_ORDER} jenis menu per pesanan. Kurangi dulu, lalu pesan sisanya.`, "warn", "info");
+    return;
+  }
   const note = ($("#orderNote")?.value || "").trim().slice(0, 200);
   // tombol bayar lain ikut dikunci supaya pesanan tidak terkirim dua kali
   ["#btnPayNow", "#btnPayLater", "#btnChooseBack"].forEach((s) => { const b = $(s); if (b) b.disabled = true; });
   state.name = lockedName() || cleanName($("#custName") ? $("#custName").value : state.name);
   saveName();
   if (nameRequired() && !state.name) { toast("Isi nama pemesan dulu.", "warn", "info"); const ni = $("#custName"); if (ni) ni.focus(); return; }
-  const { count, total } = cartTotals();
-  const code = "ORD-" + Date.now().toString().slice(-6);
   const meja = OUTLET.meja;
+  const parts = [];
+  for (let i = 0; i < entries.length; i += PER_ORDER) parts.push(entries.slice(i, i + PER_ORDER));
+  const stamp = Date.now();
+  const codes = [];
+  let orderId = null, code = "", total = 0;
 
-  let orderId = null;
   if (btn) { btn.disabled = true; btn.textContent = "Mengirim..."; }
-  try {
-    if (typeof db !== "undefined") {
-      lastOrder = {
-        code,
-        mejaId: TABLE.id || "",
-        mejaName: meja,
-        area: OUTLET.area || "",
-        items: entries.map(({ m, qty }) => ({ id: String(m.id), name: m.name, price: m.price, qty })),
-        count,
-        total,
-        note,
-        ...(state.name ? { custName: state.name } : {}),
-        status: awal ? "menunggu_bayar" : "baru",
-        ...(awal ? { payMethod: state.payMethod, proofs: [] } : {}),
-        sessionId: Session.sid() || "",
-        fee: Session.fee(total) || {},
-        createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      };
-      const ref = await db.collection("orders").add(lastOrder);
-      orderId = ref.id;
+  for (const [n, part] of parts.entries()) {
+    code = "ORD-" + (stamp + n).toString().slice(-6);
+    total = part.reduce((a, { m, qty }) => a + m.price * qty, 0);
+    orderId = null;
+    try {
+      if (typeof db !== "undefined") {
+        const ref = await db.collection("orders").add({
+          code,
+          mejaId: TABLE.id || "",
+          mejaName: meja,
+          area: OUTLET.area || "",
+          items: part.map(({ m, qty }) => ({ id: String(m.id), name: m.name, price: m.price, qty })),
+          count: part.reduce((a, e) => a + e.qty, 0),
+          total,
+          note,
+          ...(state.name ? { custName: state.name } : {}),
+          status: awal ? "menunggu_bayar" : "baru",
+          ...(awal ? { payMethod: state.payMethod, proofs: [] } : {}),
+          sessionId: Session.sid() || "",
+          fee: Session.fee(total) || {},
+          createdAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        orderId = ref.id;
+      }
+    } catch (e) {
+      console.error(e);
+      let msg = "Gagal mengirim pesanan. Coba lagi.";
+      if (e && e.code === "permission-denied") {
+        // Server memeriksa harga: bila menu/harga baru diubah admin, daftar di HP ini sudah usang
+        const why = await diagnoseReject(part); // baca settings/prices (boleh dibaca publik) sebelum menu dimuat ulang
+        const changed = await menuChangedFor(part);
+        msg = why
+          ? why
+          : changed
+            ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
+            : "Pesanan ditolak server dan penyebabnya tidak terdeteksi di HP ini. Buka Console (F12) dan kirim baris [Bohulo Camp] ke developer.";
+      }
+      if (n > 0) msg = "Sebagian pesanan SUDAH terkirim. Sisanya masih di keranjang. " + msg;
+      renderCartBar();
+      toast(msg, "warn", "x");
+      if ($("#sheet").classList.contains("show") && !orderDone) renderSheet();
+      else if (btn) { btn.disabled = false; btn.textContent = "Coba lagi"; }
+      return;
     }
-  } catch (e) {
-    console.error(e);
-    let msg = "Gagal mengirim pesanan. Coba lagi.";
-    if (e && e.code === "permission-denied") {
-      // Server memeriksa harga: bila menu/harga baru diubah admin, daftar di HP ini sudah usang
-      const why = await diagnoseReject(entries); // baca settings/prices (boleh dibaca publik) sebelum menu dimuat ulang
-      const changed = await menuChangedFor(entries);
-      msg = why
-        ? why
-        : changed
-          ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
-          : "Pesanan ditolak server dan penyebabnya tidak terdeteksi di HP ini. Buka Console (F12) dan kirim baris [Bohulo Camp] ke developer.";
-    }
-    toast(msg, "warn", "x");
-    if ($("#sheet").classList.contains("show") && !orderDone) renderSheet();
-    else if (btn) { btn.disabled = false; btn.textContent = "Coba lagi"; }
-    return;
+    codes.push(code);
+    // Pantau status pesanan ini (toast + notifikasi saat admin memproses / mengantar)
+    if (orderId && typeof Live !== "undefined") Live.track(orderId, { code, meja, status: awal ? "menunggu_bayar" : "baru" });
+    if (orderId && typeof Trx !== "undefined") Trx.add({ id: orderId, code, total, mejaId: TABLE.id || "", meja, items: part.map(({ m, qty }) => ({ name: m.name, qty })) });
+    if (nanti && orderId && typeof Bill !== "undefined") Bill.add(orderId, code, total); // masuk tagihan meja
+    // yang sudah terkirim langsung keluar dari keranjang, supaya tidak terkirim dua kali
+    part.forEach(({ m }) => delete state.cart[m.id]);
+    saveCart();
   }
-  // Pantau status pesanan ini (toast + notifikasi saat admin memproses / mengantar)
-  if (orderId && typeof Live !== "undefined") Live.track(orderId, { code, meja, status: awal ? "menunggu_bayar" : "baru" });
-  if (orderId && typeof Trx !== "undefined") Trx.add({ id: orderId, code, total, mejaId: TABLE.id || "", meja, items: entries.map(({ m, qty }) => ({ name: m.name, qty })) });
   state.cart = {};
   state.note = "";
   state.choosing = false;
@@ -475,7 +493,6 @@ async function placeOrder(when) {
   orderDone = true;
   renderMenu();
   renderCartBar();
-  if (nanti && orderId && typeof Bill !== "undefined") Bill.add(orderId, code, total); // masuk tagihan meja
   if (awal && orderId && typeof Pay !== "undefined") {
     Pay.begin({ id: orderId, code, total, method: state.payMethod, meja });
     Pay.open(); // tampilkan kartu pembayaran (QRIS/rekening atau Bayar di Kasir)
@@ -487,7 +504,7 @@ async function placeOrder(when) {
       <div class="done-ic">${icon("check")}</div>
       <h4>Terima kasih!</h4>
       <p>Pesanan Anda sedang disiapkan dan akan diantar ke ${esc(meja)}.</p>
-      <span class="code">${code}</span>
+      <span class="code">${codes.join(", ")}</span>
     </div>`;
   $("#sheetFoot").innerHTML = `<button class="btn-primary btn-block" id="btnDone">Kembali ke Menu</button>`;
 }
@@ -667,7 +684,7 @@ async function diagnoseReject(entries) {
     const so = await db.doc("settings/soldout").get({ source: "server" });
     const habis = entries.find(({ m }) => (((so.data() || {}).ids) || []).includes(String(m.id)));
     if (habis) return `"${habis.m.name}" sedang habis. Hapus dari keranjang.`;
-    if (entries.length > 12) return "Maksimal 12 jenis menu per pesanan. Kurangi, lalu pesan sisanya.";
+    if (entries.length > PER_ORDER) return `Maksimal ${PER_ORDER} jenis menu per pesanan. Kurangi, lalu pesan sisanya.`;
     if (cfg.requireName && !state.name) return "Isi nama pemesan dulu.";
     // jam HP dibandingkan dengan jam server web (server pesanan memakai jamnya sendiri)
     let selisih = "?";
