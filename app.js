@@ -63,6 +63,7 @@ function cleanCart() {
 }
 
 /* ---------- State ---------- */
+let dataReady = typeof db === "undefined"; // true setelah menu asli dari server diterima
 const state = {
   cat: "Semua",
   q: "",
@@ -110,6 +111,7 @@ function renderOutlet() {
 
 /* ---------- Render: chips ---------- */
 function renderChips() {
+  if (!dataReady) return;
   $("#chips").innerHTML = CATEGORIES.map(
     (c) => `<button class="chip ${c === state.cat ? "active" : ""}" data-cat="${esc(c)}">${esc(c)}</button>`
   ).join("");
@@ -175,6 +177,7 @@ function cardHTML(m) {
 }
 
 function renderMenu() {
+  if (!dataReady) return; // menu dari server belum ada: jangan tampilkan menu contoh
   const items = visibleItems();
   const q = state.q.trim();
   let title = "Menu favorit";
@@ -232,6 +235,7 @@ function renderCartBar(bump) {
 const MAX_LINES = 15, MAX_QTY = 99; // jenis menu per keranjang
 const PER_ORDER = 8; // batas yang lolos di server per pesanan; lebih dari ini dipecah otomatis
 function changeQty(id, delta) {
+  if (sending) { toast(SENDING_TEXT, "info", "info"); return; }
   if (delta > 0 && isSold(id)) { toast("Stok menu ini habis.", "warn", "info"); return; }
   if (delta > 0 && !Session.canOrder()) { toast(Session.blockText(), "warn", "info"); return; }
   if (delta > 0 && !state.cart[id] && Object.keys(state.cart).length >= MAX_LINES) { toast(`Maksimal ${MAX_LINES} jenis menu per pesanan.`, "warn", "info"); return; }
@@ -318,11 +322,12 @@ function renderSheet() {
      <textarea class="note" id="orderNote" rows="2" maxlength="200" placeholder="Catatan pesanan (opsional)">${esc(state.note)}</textarea>`;
 
   const f = Session.fee(total);
+  const showAmt = Session.cfg().showFeeAmount === true; // checkbox di panel admin
   const feeHTML = f ? `
     <div class="fee-box">
       <div class="fee-title">Rincian sudah termasuk :</div>
-      ${f.tRate ? `<div class="fee-row"><span>Pajak</span></div>` : ""}
-      ${f.sRate ? `<div class="fee-row"><span>Service Charge</span></div>` : ""}
+      ${f.tRate ? `<div class="fee-row"><span>Pajak</span>${showAmt ? `<span>${rupiah(f.tax)}</span>` : ""}</div>` : ""}
+      ${f.sRate ? `<div class="fee-row"><span>Service Charge</span>${showAmt ? `<span>${rupiah(f.service)}</span>` : ""}</div>` : ""}
     </div>` : "";
   const pc = Session.payConf();
   let payHTML = "";
@@ -354,6 +359,11 @@ function renderSheet() {
          <button type="button" class="btn-later btn-block" id="btnPayLater" ${block ? "disabled" : ""}>Bayar Nanti (setelah makan)</button>
          <button type="button" class="btn-ghost btn-block" id="btnChooseBack">Kembali</button>`
       : `<button class="btn-primary btn-block" id="btnOrder" ${block ? "disabled" : ""}>Pesan Sekarang ${icon("arrow-right")}</button>`}`;
+  if (sending) {
+    $("#sheetFoot").querySelectorAll("#btnOrder, #btnPayNow, #btnPayLater, #btnChooseBack").forEach((b) => { b.disabled = true; });
+    const main = $("#btnOrder") || $("#btnPayNow");
+    if (main) main.textContent = "Mengirim...";
+  }
 }
 
 /* Langkah 1 mode "pilih": periksa dulu, lalu tampilkan dua tombol bayar */
@@ -401,9 +411,62 @@ function onSession() {
   hydrateIcons();
 }
 
-let lastOrder = null;
+/* ---------- Pengiriman pesanan ---------- */
+let sending = false; // true selama pesanan belum dikonfirmasi server
+const SENDING_TEXT = "Pesanan sedang dikirim. Jangan tutup halaman ini.";
+const PENDING_KEY = "outletmu_pending"; // pesanan yang sudah dikirim tetapi belum dikonfirmasi server
+const readPending = () => { try { const v = JSON.parse(localStorage.getItem(PENDING_KEY)); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+const writePending = (list) => { try { localStorage.setItem(PENDING_KEY, JSON.stringify(list)); } catch (e) { /* diabaikan */ } };
+const dropPending = (id) => writePending(readPending().filter((p) => p.id !== id));
+
+// catat pesanan yang sudah diterima server, lalu keluarkan dari keranjang
+function recordOrder(p) {
+  const sameSession = p.sid === Session.sid();
+  if (typeof Live !== "undefined") Live.track(p.id, { code: p.code, meja: p.meja, status: p.awal ? "menunggu_bayar" : "baru" });
+  if (sameSession && typeof Trx !== "undefined") Trx.add({ id: p.id, code: p.code, total: p.total, mejaId: p.mejaId, meja: p.meja, items: p.items.map((i) => ({ name: i.name, qty: i.qty })) });
+  if (sameSession && p.nanti && typeof Bill !== "undefined") Bill.add(p.id, p.code, p.total); // masuk tagihan meja
+  p.items.forEach((i) => {
+    const left = (state.cart[i.id] || 0) - i.qty;
+    if (left > 0) state.cart[i.id] = left; else delete state.cart[i.id];
+  });
+  saveCart();
+  dropPending(p.id);
+}
+
+// halaman tertutup / dimuat ulang saat mengirim: tanyakan ke server apakah pesanannya sudah masuk
+let recovering = null;
+function recoverPending() {
+  if (sending || !dataReady || typeof db === "undefined" || !readPending().length) return Promise.resolve();
+  if (!recovering) {
+    recovering = (async () => {
+      for (const p of readPending()) {
+        try {
+          const d = await db.collection("orders").doc(p.id).get({ source: "server" });
+          if (!d.exists) { dropPending(p.id); continue; } // tidak sampai: item tetap di keranjang
+          recordOrder(p);
+          if (p.awal && typeof Pay !== "undefined") Pay.begin({ id: p.id, code: p.code, total: p.total, method: p.method, meja: p.meja });
+          renderMenu();
+          renderCartBar();
+          toast(`Pesanan ${p.code} sudah terkirim.`, "ok", "check");
+        } catch (e) { console.warn("Status pesanan belum bisa dicek:", e.code || e.message); }
+      }
+    })().finally(() => { recovering = null; });
+  }
+  return recovering;
+}
+window.addEventListener("online", recoverPending);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) recoverPending(); });
+window.addEventListener("load", () => window.appReady.then(() => setTimeout(recoverPending, 0))); // setelah bill.js & trx.js siap
+window.addEventListener("beforeunload", (e) => { if (sending) { e.preventDefault(); e.returnValue = ""; } });
+
 // when: "now" | "later" (hanya dipakai pada mode "pilih")
 async function placeOrder(when) {
+  if (sending) { toast(SENDING_TEXT, "info", "info"); return; }
+  if (readPending().length) {
+    await recoverPending();
+    if (readPending().length) { toast("Pesanan sebelumnya belum bisa dicek. Periksa koneksi, lalu coba lagi.", "warn", "info"); return; }
+  }
+  if (navigator.onLine === false) { toast("Tidak ada koneksi internet. Pesanan belum dikirim.", "warn", "x"); return; }
   const btn = $(when === "later" ? "#btnPayLater" : when === "now" ? "#btnPayNow" : "#btnOrder");
   const entries = Object.entries(state.cart)
     .map(([id, qty]) => ({ m: findItem(id), qty }))
@@ -432,14 +495,22 @@ async function placeOrder(when) {
   const codes = [];
   let orderId = null, code = "", total = 0;
 
+  if (sending) return;
+  sending = true;
   if (btn) { btn.disabled = true; btn.textContent = "Mengirim..."; }
+  const slowSend = setTimeout(() => toast("Koneksi lambat. Jangan tutup halaman, pesanan terkirim begitu tersambung.", "warn", "info"), 8000);
+  const finish = () => { sending = false; clearTimeout(slowSend); };
   for (const [n, part] of parts.entries()) {
     code = "ORD-" + (stamp + n).toString().slice(-6);
     total = part.reduce((a, { m, qty }) => a + m.price * qty, 0);
     orderId = null;
+    let pending = null;
     try {
       if (typeof db !== "undefined") {
-        const ref = await db.collection("orders").add({
+        const ref = db.collection("orders").doc(); // ID dibuat di HP supaya bisa dicek ulang
+        pending = { id: ref.id, code, total, mejaId: TABLE.id || "", meja, sid: Session.sid(), awal, nanti, method: state.payMethod, items: part.map(({ m, qty }) => ({ id: String(m.id), name: m.name, qty })) };
+        writePending([...readPending(), pending]);
+        await ref.set({
           code,
           mejaId: TABLE.id || "",
           mejaName: meja,
@@ -459,6 +530,7 @@ async function placeOrder(when) {
       }
     } catch (e) {
       console.error(e);
+      if (pending && e && e.code === "permission-denied") dropPending(pending.id); // ditolak: pasti tidak tersimpan
       let msg = "Gagal mengirim pesanan. Coba lagi.";
       if (e && e.code === "permission-denied") {
         // Server memeriksa harga: bila menu/harga baru diubah admin, daftar di HP ini sudah usang
@@ -468,9 +540,10 @@ async function placeOrder(when) {
           ? why
           : changed
             ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
-            : "Pesanan ditolak server dan penyebabnya tidak terdeteksi di HP ini. Buka Console (F12) dan kirim baris [Bohulo Camp] ke developer.";
+            : "Maaf, pesanan belum bisa diterima. Scan ulang QR meja atau minta bantuan kasir.";
       }
       if (n > 0) msg = "Sebagian pesanan SUDAH terkirim. Sisanya masih di keranjang. " + msg;
+      finish();
       renderCartBar();
       toast(msg, "warn", "x");
       if ($("#sheet").classList.contains("show") && !orderDone) renderSheet();
@@ -478,18 +551,14 @@ async function placeOrder(when) {
       return;
     }
     codes.push(code);
-    // Pantau status pesanan ini (toast + notifikasi saat admin memproses / mengantar)
-    if (orderId && typeof Live !== "undefined") Live.track(orderId, { code, meja, status: awal ? "menunggu_bayar" : "baru" });
-    if (orderId && typeof Trx !== "undefined") Trx.add({ id: orderId, code, total, mejaId: TABLE.id || "", meja, items: part.map(({ m, qty }) => ({ name: m.name, qty })) });
-    if (nanti && orderId && typeof Bill !== "undefined") Bill.add(orderId, code, total); // masuk tagihan meja
     // yang sudah terkirim langsung keluar dari keranjang, supaya tidak terkirim dua kali
-    part.forEach(({ m }) => delete state.cart[m.id]);
-    saveCart();
+    if (pending) recordOrder(pending);
   }
-  state.cart = {};
+  finish();
+  if (typeof db === "undefined") state.cart = {};
+  saveCart();
   state.note = "";
   state.choosing = false;
-  saveCart();
   orderDone = true;
   renderMenu();
   renderCartBar();
@@ -544,7 +613,7 @@ document.addEventListener("click", (e) => {
     const id = act.dataset.id;
     if (act.dataset.act === "inc") changeQty(id, 1);
     if (act.dataset.act === "dec") changeQty(id, -1);
-    if (act.dataset.act === "del") { delete state.cart[id]; saveCart(); renderMenu(); renderCartBar(); renderSheet(); }
+    if (act.dataset.act === "del" && !sending) { delete state.cart[id]; saveCart(); renderMenu(); renderCartBar(); renderSheet(); }
     return;
   }
   const id = e.target.closest("button")?.id;
@@ -589,16 +658,18 @@ async function findTable() {
     } catch (e) { /* id tidak sah: lanjut ke bacaan penuh */ }
   } else {
     const one = await db.collection("tables").limit(1).get();
+    if (one.empty && one.metadata.fromCache) throw new Error("offline");
     return { has: !one.empty, table: null };
   }
   const all = await db.collection("tables").get();
+  if (all.empty && all.metadata.fromCache) throw new Error("offline");
   const param = raw.toLowerCase();
   const doc = all.docs.find((d) => d.id.toLowerCase() === param); // ketat: harus dari QR meja yang valid
   return { has: !all.empty, table: doc ? { id: doc.id, ...doc.data() } : null };
 }
 
 async function loadRemote() {
-  if (typeof db === "undefined") return;
+  if (typeof db === "undefined") return true;
   try {
     const [sSnap, cSnap, mSnap, tInfo] = await Promise.all([
       db.doc("settings/outlet").get(),
@@ -606,7 +677,8 @@ async function loadRemote() {
       db.collection("menu").get(),
       findTable()
     ]);
-    if (mSnap.empty) return; // belum ada data di Firestore: pakai data dummy
+    if (mSnap.empty && mSnap.metadata.fromCache) return false; // server belum terjangkau: coba lagi
+    if (mSnap.empty) return true; // server memastikan belum ada menu: pakai data contoh
 
     const byOrder = (a, b) => (a.order || 0) - (b.order || 0);
 
@@ -641,8 +713,10 @@ async function loadRemote() {
 
     // Buang item keranjang yang sudah tidak ada di menu atau stoknya habis
     cleanCart();
+    return true;
   } catch (e) {
-    console.warn("Memakai data dummy:", e.message);
+    console.warn("Menu belum bisa dimuat:", e.code || e.message);
+    return false;
   }
 }
 
@@ -667,20 +741,20 @@ async function diagnoseReject(entries) {
       sampai: t && ms(t.sessionUntil) ? new Date(ms(t.sessionUntil)).toISOString() : null,
       jamHP: new Date(now).toISOString()
     });
-    if (!ps.exists) return "Daftar harga belum disinkronkan ke server. Minta admin membuka panel admin satu kali, lalu coba lagi.";
+    if (!ps.exists) return "Daftar harga sedang belum siap. Mohon beri tahu kasir, lalu coba lagi.";
     const pm = ps.data().m || {};
     const bad = entries.find(({ m: it }) => { const r = pm[String(it.id)]; return !r || r.p !== it.price || r.n !== it.name; });
-    if (bad) return `Harga atau nama "${bad.m.name}" belum sama dengan daftar di server. Minta admin membuka panel admin untuk sinkronisasi, lalu coba lagi.`;
+    if (bad) return `Data menu "${bad.m.name}" baru berubah. Muat ulang halaman, atau beri tahu kasir.`;
     const sh = Session.shopOpenWith(cfg, now);
-    if (!sh.open) return sh.why === "manual" ? "Kedai sedang tidak menerima pesanan (saklar Buka/Tutup di panel admin dimatikan)." : "Menurut pengaturan di server, kedai sedang di luar jam buka.";
-    if (!t || !t.sessionId) return "Sesi meja ini sudah kosong di server (mungkin dikosongkan admin). Scan ulang QR meja.";
-    if (t.sessionId !== Session.sid()) return "Sesi di HP ini berbeda dengan sesi yang aktif di meja. Scan ulang QR meja.";
+    if (!sh.open) return sh.why === "manual" ? "Kedai sedang tidak menerima pesanan." : "Maaf, kedai sedang di luar jam buka.";
+    if (!t || !t.sessionId) return "Sesi meja sudah berakhir. Scan ulang QR meja.";
+    if (t.sessionId !== Session.sid()) return "Sesi meja sudah berganti. Scan ulang QR meja.";
     const op = ms(t.sessionOpenedAt), un = ms(t.sessionUntil);
     if (!((op && now < op + 15 * 60000) || (un && now < un))) return "Sesi meja sudah habis (15 menit setelah scan, atau setelah pesanan diproses). Scan ulang QR meja.";
     // ---- pemeriksaan tambahan: hal yang dicek server tetapi belum dicek di atas ----
     const uid = await Gabung.uid();
     const js = await db.doc("joins/" + Session.sid() + "_" + uid).get({ source: "server" });
-    if (!js.exists || js.data().status !== "ok") return `HP ini belum tercatat di meja (status: ${js.exists ? js.data().status : "tidak ada"}). Minta kasir kosongkan meja, lalu scan ulang QR.`;
+    if (!js.exists || js.data().status !== "ok") { console.warn("[Bohulo Camp] status gabung:", js.exists ? js.data().status : "tidak ada"); return "HP ini belum terdaftar di meja. Scan ulang QR, atau minta bantuan kasir."; }
     const so = await db.doc("settings/soldout").get({ source: "server" });
     const habis = entries.find(({ m }) => (((so.data() || {}).ids) || []).includes(String(m.id)));
     if (habis) return `"${habis.m.name}" sedang habis. Hapus dari keranjang.`;
@@ -693,8 +767,8 @@ async function diagnoseReject(entries) {
       if (d) selisih = Math.round((Date.now() - Date.parse(d)) / 1000);
     } catch (e2) { /* diabaikan */ }
     if (Math.abs(selisih) > 120) return `Jam HP ini meleset ${Math.round(selisih / 60)} menit. Setel tanggal & waktu ke Otomatis, lalu scan ulang QR.`;
-    return `Pesanan ditolak aturan server. Foto pesan ini: mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
-  } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); return "Server menolak, dan pengecekan gagal: " + (e && (e.code || e.message)); }
+    console.warn("[Bohulo Camp] ditolak tanpa sebab jelas:", { mode: cfg.payMode, transfer: cfg.payTransfer, tunai: cfg.payCash, jenis: entries.length, selisihJamDetik: selisih });
+  } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); }
   return "";
 }
 
@@ -736,13 +810,36 @@ function watchSoldOut() {
 }
 
 /* ---------- Init ---------- */
+// menunggu jeda, atau lebih cepat bila jaringan kembali / layar dibuka lagi
+function waitRetry(ms) {
+  return new Promise((ok) => {
+    const done = () => {
+      clearTimeout(t);
+      window.removeEventListener("online", done);
+      document.removeEventListener("visibilitychange", done);
+      ok();
+    };
+    const t = setTimeout(done, ms);
+    window.addEventListener("online", done);
+    document.addEventListener("visibilitychange", done);
+  });
+}
+
 async function init() {
   hydrateIcons();
-  $("#menuGrid").innerHTML = '<div class="empty">Memuat menu...</div>';
-  await Promise.race([loadRemote(), new Promise((r) => setTimeout(r, 5000))]);
-  await Session.start(REMOTE.cfg, REMOTE.table, REMOTE.has); // buka / ikut sesi meja
-  Session.onChange(onSession);
+  const note = (text) => { $("#menuGrid").innerHTML = `<div class="empty">${text}</div>`; };
+  note("Memuat menu...");
+  const slow = setTimeout(() => { if (!dataReady) note("Koneksi lambat. Mohon tunggu, menu akan tampil otomatis."); }, 6000);
+  while (!(await loadRemote())) {
+    note("Belum tersambung ke internet. Kami coba lagi otomatis.");
+    await waitRetry(4000);
+  }
+  clearTimeout(slow);
+  dataReady = true;
   renderChips();
+  Session.onChange(onSession);
+  onSession(); // menu tampil dulu; tombol pesan aktif setelah sesi meja siap
+  await Session.start(REMOTE.cfg, REMOTE.table, REMOTE.has); // buka / ikut sesi meja
   onSession();
   watchSoldOut();
 }
