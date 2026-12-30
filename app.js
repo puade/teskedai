@@ -401,16 +401,6 @@ function onSession() {
 }
 
 let lastOrder = null;
-// SEMENTARA: uji tiap syarat aturan satu per satu untuk mencari penyebab penolakan
-async function testRules() {
-  const gagal = [];
-  for (const step of ["kolom", "bayar", "nama", "harga", "biaya", "meja", "anggota", "buka", "versi3", "harga+bayar", "tanpaharga", "semua"]) {
-    try { await db.collection("diag/" + step + "/t").add(lastOrder); }
-    catch (e) { gagal.push(e.code === "permission-denied" ? step : step + ":" + e.code); }
-  }
-  return gagal.join(",") || "tidak-ada";
-}
-
 // when: "now" | "later" (hanya dipakai pada mode "pilih")
 async function placeOrder(when) {
   const btn = $(when === "later" ? "#btnPayLater" : when === "now" ? "#btnPayNow" : "#btnOrder");
@@ -686,7 +676,7 @@ async function diagnoseReject(entries) {
       if (d) selisih = Math.round((Date.now() - Date.parse(d)) / 1000);
     } catch (e2) { /* diabaikan */ }
     if (Math.abs(selisih) > 120) return `Jam HP ini meleset ${Math.round(selisih / 60)} menit. Setel tanggal & waktu ke Otomatis, lalu scan ulang QR.`;
-    return `Pesanan ditolak aturan server. Foto pesan ini: GAGAL=${await testRules()}, mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
+    return `Pesanan ditolak aturan server. Foto pesan ini: mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
   } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); return "Server menolak, dan pengecekan gagal: " + (e && (e.code || e.message)); }
   return "";
 }
