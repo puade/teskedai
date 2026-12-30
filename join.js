@@ -4,9 +4,11 @@ const Gabung = (() => {
   const app = firebase.initializeApp(firebaseConfig, "tamu");
   db = app.firestore();
   const auth = app.auth();
-  const ready = new Promise((ok, no) => {
+  // gagal masuk karena jaringan: coba terus, jangan menyerah
+  const signIn = () => auth.signInAnonymously().catch((e) => { console.warn("Masuk tamu gagal:", e.code || e.message); setTimeout(signIn, 4000); });
+  const ready = new Promise((ok) => {
     const off = auth.onAuthStateChanged((u) => {
-      if (u) { off(); ok(u.uid); } else auth.signInAnonymously().catch(no);
+      if (u) { off(); ok(u.uid); } else signIn();
     });
   });
   let uid = "", sid = "", status = "", off = [], known = new Set(), box;
@@ -99,7 +101,7 @@ const Gabung = (() => {
       else { show(); watchRequests(); }
       lockOrderName(next === "ok" && !opener ? s.data().name : "");
       Session.refresh();
-    }, () => {}));
+    }, () => { setTimeout(() => { if (sid === now) sid = ""; }, 5000); })); // pantauan putus: pasang ulang
   }
   setInterval(follow, 1000);
   return { uid: () => ready, ok: () => status === "ok", status: () => status, lockedName: () => locked };
