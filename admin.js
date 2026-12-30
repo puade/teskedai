@@ -754,7 +754,7 @@
            ${payActs}
            ${next ? `<button class="btn primary sm" data-act="status" data-id="${o.id}" data-to="${next[0]}">${next[1]}</button>` : ""}
            ${canCancel ? `<button class="btn ghost sm" data-act="cancel-order" data-id="${o.id}">Batalkan</button>` : ""}
-           ${ME.role === "waitress" ? "" : `<button class="btn ghost sm" data-act="print-order" data-id="${o.id}">${ic("printer")} Cetak struk</button>`}
+           <button class="btn ghost sm" data-act="print-order" data-id="${o.id}">${ic("printer")} Cetak struk</button>
            <button class="icon-btn danger" data-act="del-order" data-id="${o.id}" aria-label="Hapus">${ic("trash")}</button>
          </div>
        </div>
@@ -1817,7 +1817,7 @@
      return `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Struk ${esc(o.code || "")}</title><style>
    @page{size:${w}mm auto;margin:0}
    *{box-sizing:border-box;margin:0;padding:0}
-   body{width:${w}mm;padding:3mm ${w === 58 ? 2 : 4}mm 8mm;font:${w === 58 ? 11 : 12.5}px/1.4 'Courier New',monospace;color:#000}
+   body{width:${w}mm;padding:3mm ${w === 58 ? 2 : 4}mm 8mm;font:${w === 58 ? 11 : 12.5}px/1.4 Arial,sans-serif;color:#000}
    .c{text-align:center}.b{font-weight:700}.big{font-size:1.3em;font-weight:700}
    hr{border:0;border-top:1px dashed #000;margin:2mm 0}
    .row{display:flex;justify-content:space-between;gap:2mm}.row span:last-child{text-align:right;white-space:nowrap}
@@ -1834,8 +1834,8 @@
    ${o.note ? `<hr><div>Catatan: ${esc(o.note)}</div>` : ""}
    <hr>
    ${row("TOTAL", rupiah(o.total), "big")}
-   ${f.service ? row(`Termasuk layanan ${Number(f.sRate) || 0}%`, rupiah(f.service)) : ""}
-   ${f.tax ? row(`Termasuk pajak ${Number(f.tRate) || 0}%`, rupiah(f.tax)) : ""}
+   ${f.tax ? row("Termasuk Pajak", rupiah(f.tax)) : ""}
+   ${f.service ? row("Termasuk Service Charge", rupiah(f.service)) : ""}
    ${row("Status", pay + (method ? " (" + method + ")" : ""))}
    ${o.cashGiven ? row("Tunai", rupiah(o.cashGiven)) + row("Kembali", rupiah(o.change || 0)) : ""}
    ${o.dueAmount > 0 ? row("KURANG BAYAR", rupiah(o.dueAmount), "b") : ""}
@@ -2064,7 +2064,7 @@
        case "edit-item": openItemForm(id, Number(el.dataset.n), "edit"); break;
        case "void-item": openItemForm(id, Number(el.dataset.n), "void"); break;
        case "print-payment": { const p = findRow("payments", id); if (p) printHtml(receiptHtml(billAsOrder(p))); break; }
-         case "print-order": { const o = findRow("orders", id); if (o) printHtml(receiptHtml(o)); break; }
+         case "print-order": { const o = findRow("orders", id); if (o) printHtml(ME.role === "waitress" ? waitressSlips(o) : receiptHtml(o)); break; }
        case "due-paid": {
          const o = S.orders.find((x) => x.id === id);
          if (o && await confirmBox({ title: "Kurang bayar diterima", text: `Tandai ${rupiah(o.dueAmount)} sudah diterima dari ${o.mejaName || "pelanggan"}?`, ok: "Sudah diterima" })) {

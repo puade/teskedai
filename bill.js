@@ -107,10 +107,9 @@ const Bill = (() => {
     foot.innerHTML = `
       <div class="row-sum"><span>Jumlah pesanan</span><span>${list.length}</span></div>
       <div class="row-sum total"><span>Total tagihan</span><span>${rupiah(total)}</span></div>
-      ${f ? `<div class="fee-box"><div class="fee-title">Rincian (sudah termasuk dalam harga)</div>
-        <div class="fee-row"><span>Harga sebelum layanan &amp; pajak</span><span>${rupiah(f.base)}</span></div>
-        ${f.sRate ? `<div class="fee-row"><span>Layanan ${f.sRate}%</span><span>${rupiah(f.service)}</span></div>` : ""}
-        ${f.tRate ? `<div class="fee-row"><span>Pajak ${f.tRate}%</span><span>${rupiah(f.tax)}</span></div>` : ""}</div>` : ""}
+      ${f ? `<div class="fee-box"><div class="fee-title">Rincian sudah termasuk :</div>
+        ${f.tRate ? `<div class="fee-row"><span>Pajak</span><span>${rupiah(f.tax)}</span></div>` : ""}
+        ${f.sRate ? `<div class="fee-row"><span>Service Charge</span><span>${rupiah(f.service)}</span></div>` : ""}</div>` : ""}
       ${toggle}
       <button class="btn-primary btn-block" id="btnBillPay" ${avail.length ? "" : "disabled"}>Bayar Sekarang ${icon("arrow-right")}</button>`;
   }

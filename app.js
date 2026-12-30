@@ -319,10 +319,9 @@ function renderSheet() {
   const f = Session.fee(total);
   const feeHTML = f ? `
     <div class="fee-box">
-      <div class="fee-title">Rincian (sudah termasuk dalam harga)</div>
-      <div class="fee-row"><span>Harga sebelum layanan &amp; pajak</span><span>${rupiah(f.base)}</span></div>
-      ${f.sRate ? `<div class="fee-row"><span>Layanan ${f.sRate}%</span><span>${rupiah(f.service)}</span></div>` : ""}
-      ${f.tRate ? `<div class="fee-row"><span>Pajak ${f.tRate}%</span><span>${rupiah(f.tax)}</span></div>` : ""}
+      <div class="fee-title">Rincian sudah termasuk :</div>
+      ${f.tRate ? `<div class="fee-row"><span>Pajak</span></div>` : ""}
+      ${f.sRate ? `<div class="fee-row"><span>Service Charge</span></div>` : ""}
     </div>` : "";
   const pc = Session.payConf();
   let payHTML = "";
@@ -659,7 +658,24 @@ async function diagnoseReject(entries) {
     if (t.sessionId !== Session.sid()) return "Sesi di HP ini berbeda dengan sesi yang aktif di meja. Scan ulang QR meja.";
     const op = ms(t.sessionOpenedAt), un = ms(t.sessionUntil);
     if (!((op && now < op + 15 * 60000) || (un && now < un))) return "Sesi meja sudah habis (15 menit setelah scan, atau setelah pesanan diproses). Scan ulang QR meja.";
-  } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); }
+    // ---- pemeriksaan tambahan: hal yang dicek server tetapi belum dicek di atas ----
+    const uid = await Gabung.uid();
+    const js = await db.doc("joins/" + Session.sid() + "_" + uid).get({ source: "server" });
+    if (!js.exists || js.data().status !== "ok") return `HP ini belum tercatat di meja (status: ${js.exists ? js.data().status : "tidak ada"}). Minta kasir kosongkan meja, lalu scan ulang QR.`;
+    const so = await db.doc("settings/soldout").get({ source: "server" });
+    const habis = entries.find(({ m }) => (((so.data() || {}).ids) || []).includes(String(m.id)));
+    if (habis) return `"${habis.m.name}" sedang habis. Hapus dari keranjang.`;
+    if (entries.length > 12) return "Maksimal 12 jenis menu per pesanan. Kurangi, lalu pesan sisanya.";
+    if (cfg.requireName && !state.name) return "Isi nama pemesan dulu.";
+    // jam HP dibandingkan dengan jam server web (server pesanan memakai jamnya sendiri)
+    let selisih = "?";
+    try {
+      const d = (await fetch(location.pathname, { method: "HEAD", cache: "no-store" })).headers.get("date");
+      if (d) selisih = Math.round((Date.now() - Date.parse(d)) / 1000);
+    } catch (e2) { /* diabaikan */ }
+    if (Math.abs(selisih) > 120) return `Jam HP ini meleset ${Math.round(selisih / 60)} menit. Setel tanggal & waktu ke Otomatis, lalu scan ulang QR.`;
+    return `Pesanan ditolak aturan server. Foto pesan ini: mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
+  } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); return "Server menolak, dan pengecekan gagal: " + (e && (e.code || e.message)); }
   return "";
 }
 

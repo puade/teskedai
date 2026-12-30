@@ -51,7 +51,20 @@ service cloud.firestore {
         && changed().hasOnly(['status','items','total','count','fee','st','crew','voids','started','made','served','was','editedAt','updatedAt','cancelledAt','cancelReason','cancelledBy','dueAmount','paidAmount','refundAmount','refundStatus','refundNote'])
         && (n == o || n == 'dibatalkan' || (o in ['baru','diproses','siap'] && n in ['diproses','siap','selesai'])
           // pesanan selesai tapi belum dibayar lalu ditambah: kembali ke antrean dapur
-          || (o == 'selesai' && n in ['diproses','siap'] && resource.data.get('payStatus', '') != 'lunas'));
+          || (o == 'selesai' && n in ['diproses','siap'] && resource.data.get('payStatus', '') != 'lunas'))
+        && (!changed().hasAny(['paidAmount'])
+          || request.resource.data.paidAmount == resource.data.get('paidAmount', resource.data.total))
+        && (!changed().hasAny(['dueAmount']) || changed().hasAny(['items']) || n == 'dibatalkan');
+    }
+    // Waitress: hanya menyetujui bukti transfer pesanan yang menunggu verifikasi
+    function waitressApprove() {
+      return isRole('waitress')
+        && resource.data.status == 'verifikasi'
+        && resource.data.get('payMethod', '') == 'transfer'
+        && request.resource.data.status == 'baru'
+        && request.resource.data.payStatus == 'lunas'
+        && request.resource.data.paidBy == staffDoc().name
+        && changed().hasOnly(['status','payStatus','paidBy','paidAt','updatedAt']);
     }
     function waitressBill() {
       return isRole('waitress')
@@ -409,7 +422,7 @@ service cloud.firestore {
                     && openNow(outletCfg());
       allow get: if true;
       allow list: if isAdmin() || isStaff() || isKitchen();
-      allow update: if isAdmin() || isRole('kasir') || waitressOrder() || kitchenOrder() || kitchenAck() || proofUpdate() || switchPay() || orderMove();
+      allow update: if isAdmin() || isRole('kasir') || waitressOrder() || waitressApprove() || kitchenOrder() || kitchenAck() || proofUpdate() || switchPay() || orderMove();
       allow delete: if isAdmin();
     }
 

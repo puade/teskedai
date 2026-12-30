@@ -297,7 +297,7 @@ const autoOn = () => { try { return localStorage.getItem("sk_autoprint") !== "of
 function printTicket(o, items, title) {
   const w = Number((S.settings || {})[ME.role + "Width"]) || 58;
   const fs = w === 105 ? 24 : w === 80 ? 17 : 13;
-  printHtml(`<!doctype html><html lang="id"><head><meta charset="utf-8"><style>@page{size:${w}mm auto;margin:0}*{margin:0;padding:0;box-sizing:border-box}body{width:${w}mm;padding:${w === 105 ? 6 : 3}mm;font:${fs}px/1.4 'Courier New',monospace}h1{font-size:1.3em;line-height:1.25}p{border-top:1px dashed #000;margin-top:2mm;padding-top:2mm}</style></head><body>
+  printHtml(`<!doctype html><html lang="id"><head><meta charset="utf-8"><style>@page{size:${w}mm auto;margin:0}*{margin:0;padding:0;box-sizing:border-box}body{width:${w}mm;padding:${w === 105 ? 6 : 3}mm;font:${fs}px/1.4 Arial,sans-serif}h1{font-size:1.3em;line-height:1.25}p{border-top:1px dashed #000;margin-top:2mm;padding-top:2mm}</style></head><body>
     <h1>${ME.role.toUpperCase()} - ${title}</h1><h1>${esc(o.mejaName)}</h1><div>${esc(o.code)} · ${new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</div>
     <p>${items.map((i) => `<b>${i.qty}x ${esc(i.name)}</b>`).join("<br>")}</p>${o.note ? `<p>Catatan: ${esc(o.note)}</p>` : ""}<p>Petugas: ${esc(ME.name)}</p></body></html>`);
 }
@@ -337,6 +337,21 @@ document.addEventListener("click", (e) => {
   const o = S.orders.find((x) => x.id === b.dataset.print);
   if (o) printTicket(o, todoLines(o, ME.role), "CETAK ULANG");
 });
+
+/* ---------- Waitress: struk pelanggan + tiket Dapur / Bar dalam satu kali cetak ---------- */
+function waitressSlips(o) {
+  const html = receiptHtml(o);
+  if (!["baru", "diproses", "siap", "selesai"].includes(o.status)) return html; // belum boleh ke dapur / sudah batal
+  const jam = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  const tickets = ["dapur", "bar"].map((k) => {
+    const items = stationItems(o, k);
+    if (!items.length) return "";
+    return `<section class="tk"><h1>${k.toUpperCase()} - PESANAN</h1><h1>${esc(o.mejaName)}</h1><div>${esc(o.code)} · ${jam}</div>
+    <p>${items.map((i) => `<b>${i.qty}x ${esc(i.name)}</b>`).join("<br>")}</p>${o.note ? `<p>Catatan: ${esc(o.note)}</p>` : ""}<p>Petugas: ${esc(ME.name)}</p></section>`;
+  }).join("");
+  const css = ".tk{break-before:page;page-break-before:always;padding-top:3mm}.tk h1{font-size:1.3em;line-height:1.25}.tk p{border-top:1px dashed #000;margin-top:2mm;padding-top:2mm}";
+  return html.replace("</style>", css + "</style>").replace("</body>", tickets + "</body>");
+}
 
 /* ---------- Setujui / Terima tunai lalu cetak struk lunas ---------- */
 const printWait = new Map(); // id -> { bill, until }
