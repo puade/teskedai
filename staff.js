@@ -306,8 +306,8 @@ function printTicket(o, items, title) {
 function autoPrint() {
   if (typeof S === "undefined" || !isKitchen() || !S.ordersReady || !S.menu.length || !S.cats.length) return;
   const key = "sk_print_" + ME.role;
-  let old = {};
-  try { old = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) { /* diabaikan */ }
+  let old = {}, seen = false; // seen: perangkat ini sudah pernah mencatat cetakan
+  try { const raw = localStorage.getItem(key); seen = raw !== null; old = JSON.parse(raw) || {}; } catch (e) { /* diabaikan */ }
   const next = {}, jobs = [];
   S.orders.forEach((o) => {
     let r = old[o.id];
@@ -320,7 +320,12 @@ function autoPrint() {
         const plus = items.map((i) => ({ name: `${i.name} (total ${i.qty})`, qty: i.qty - qtyOf(r, i.id) })).filter((i) => i.qty > 0);
         const minus = r.items.map((i) => ({ name: `${i.name} (sisa ${qtyOf(o, i.id)})`, qty: i.qty - qtyOf(o, i.id) })).filter((i) => i.qty > 0);
         jobs.push([o, plus, "TAMBAHAN"], [o, minus, "BATAL"]);
-      } else if (age < 15 * 60000 && o.status !== "siap" && !["siap", "diantar"].includes((o.st || {})[ME.role])) jobs.push([o, todoLines(o, ME.role), "PESANAN"]);
+      } else if (o.status !== "siap" && !["siap", "diantar"].includes((o.st || {})[ME.role])) {
+        if (age < 15 * 60000) jobs.push([o, todoLines(o, ME.role), "PESANAN"]);
+        // perangkat sempat mati / offline: cetak yang belum disentuh (maks. 3 jam), selebihnya cukup diingatkan
+        else if (seen && age < 3 * 3600000 && !(o.st || {})[ME.role]) jobs.push([o, todoLines(o, ME.role), "PESANAN TERTUNDA"]);
+        else if (seen) toast(`Pesanan ${o.code} (${o.mejaName}) belum dicetak. Cek daftar pesanan.`);
+      }
       r = { sig, items };
     }
     if (r) next[o.id] = r;
