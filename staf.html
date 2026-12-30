@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Staf Bohulo Camp</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="admin.css?v=20261227k">
+  <style>
+    .nav-item[hidden]{display:none}
+    body:not([data-role="admin"]) :is([data-act="del-order"],[data-act="del-payment"],[data-act="del-chat"],[data-act="del-table"],[data-act="edit-table"],[data-act="rotate-key"]){display:none}
+    body[data-role="waitress"] :is([data-act="cash-accept"],[data-act="pay-reject"],[data-act="toggle-shop"],[data-act="refund-done"],[data-act="due-paid"]){display:none}
+    body:is([data-role="dapur"],[data-role="bar"]) :is(#shopSwitch,#appLink){display:none}
+    .order .actions .btn svg{width:15px;height:15px;vertical-align:-3px}
+  .order .actions,.order-foot{flex-wrap:wrap}
+  </style>
+</head>
+<body data-portal="staf">
+
+  <div id="splash" class="splash"><span class="spin"></span></div>
+
+  <!-- Login -->
+  <section id="loginView" class="login hidden">
+    <form id="loginForm" class="login-card">
+      <div class="login-logo brand-logo-slot"></div>
+      <h1><span class="brand-name-slot">Bohulo Camp</span> Staf</h1>
+      <p class="muted">Masuk untuk mengelola menu, pesanan, dan pengaturan outlet.</p>
+      <div class="field">
+        <label for="lEmail">Nama pengguna</label>
+        <input id="lEmail" type="text" required autocomplete="username" placeholder="Nama pengguna">
+      </div>
+      <div class="field">
+        <label for="lPass">Kata sandi</label>
+        <input id="lPass" type="password" required autocomplete="current-password" placeholder="Kata sandi">
+      </div>
+      <div class="field"><label for="lRole">Akses</label><select id="lRole"><option value="kasir">Kasir</option><option value="waitress">Waitress</option><option value="dapur">Dapur</option><option value="bar">Bar</option></select></div>
+      <div class="form-error" id="loginErr"></div>
+      <button class="btn primary block" id="loginBtn" type="submit">Masuk</button>
+    </form>
+  </section>
+
+  <!-- Shell -->
+  <div id="shell" class="shell hidden">
+    <div class="side-bg" id="sideBg" data-act="burger"></div>
+    <aside class="side" id="side">
+      <div class="side-brand">
+        <span class="side-logo brand-logo-slot"></span>
+        <div><b class="brand-name-slot">Bohulo Camp</b><small>Panel Staf</small></div>
+      </div>
+      <nav class="side-nav" id="nav">
+        <button class="nav-item" data-act="nav" data-page="station">Antrean</button>
+        <button class="nav-item" data-act="nav" data-page="antar">Siap Diantar</button>
+        <button class="nav-item" data-act="nav" data-page="orders">Pesanan<em class="nav-badge" id="badgeOrders" hidden>0</em></button>
+        <button class="nav-item" data-act="nav" data-page="payments">Pembayaran<em class="nav-badge" id="badgePay" hidden>0</em></button>
+        <button class="nav-item" data-act="nav" data-page="tables">Meja</button>
+        <button class="nav-item" data-act="nav" data-page="chat">Chat<em class="nav-badge" id="badgeChat" hidden>0</em></button>
+        <em id="badgeFeedback" hidden></em>
+      </nav>
+      <div class="side-foot">
+        <div class="who" id="who"></div>
+        <button class="nav-item" data-act="logout"><span data-ic="logout"></span>Keluar</button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="top">
+        <button class="icon-btn burger" data-act="burger" aria-label="Menu"><span data-ic="burger"></span></button>
+        <h2 id="pageTitle">Dashboard</h2>
+        <button class="voice-btn" id="voiceBtn" type="button" hidden>Suara</button>
+        <button class="shop-switch on" id="shopSwitch" data-act="toggle-shop" title="Buka / tutup pemesanan"></button>
+        <a class="btn ghost sm" id="appLink" href="index.html" target="_blank" rel="noopener"><span data-ic="link"></span>Lihat aplikasi</a>
+      </header>
+      <main id="page" class="page"></main>
+    </div>
+  </div>
+
+  <div id="modalRoot" class="modal-root"></div>
+  <div id="confirmRoot" class="modal-root"></div>
+  <div class="toast" id="toast"></div>
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+  <script src="firebase-config.js?v=20261228c"></script>
+  <script src="data.js?v=20261228a"></script>
+  <script src="qrcode.js?v=20261228a"></script>
+  <script src="voice.js?v=20261228a"></script>
+  <script src="staff.js?v=20261228d"></script>
+  <script src="admin.js?v=20261228d"></script>
+  <script src="rekap.js?v=20261228k"></script>
+  <script src="joinstaff.js"></script>
+  <script src="zoom.js?v=20261228f"></script>
+</body>
+</html>
