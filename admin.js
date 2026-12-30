@@ -1349,6 +1349,7 @@
              ${field("Biaya layanan (%)", `<input name="serviceRate" type="number" min="0" max="30" step="0.5" value="${s.serviceRate ?? 0}">`)}
              ${field("Pajak (%)", `<input name="taxRate" type="number" min="0" max="30" step="0.5" value="${s.taxRate ?? 0}">`)}
            </div>
+           <label class="tog"><span class="sw"><input type="checkbox" name="showFeeAmount" ${s.showFeeAmount === true ? "checked" : ""}><i></i></span>Tampilkan nominal pajak &amp; service charge di keranjang pelanggan</label>
          </div>
          ${imageField("Gambar hero (header aplikasi)", "Disarankan gambar landscape. Maksimal 8 MB.", "hero")}
          <div class="section-sep">
@@ -1965,21 +1966,24 @@
      } catch (e) { console.warn("Sesi tidak diperpanjang:", e.message); }
    }
    const expiring = new Set();
+   // transaksi membaca data terbaru di server (gagal saat offline), jadi bukti yang baru dikirim tidak tertimpa
+   function expireIfStillWaiting(coll, id) {
+     const key = coll + "/" + id;
+     if (expiring.has(key)) return;
+     expiring.add(key);
+     const ref = db.collection(coll).doc(id);
+     db.runTransaction(async (tx) => {
+       const x = (await tx.get(ref)).data();
+       if (!x || x.status !== "menunggu_bayar" || Date.now() < payDeadline(x) + 3000) return;
+       tx.update(ref, { status: "kedaluwarsa", payStatus: "kedaluwarsa", updatedAt: TS() });
+     }).catch(() => {}).finally(() => expiring.delete(key));
+   }
    function sweepExpired() {
      if (ME.role !== "admin" && ME.role !== "kasir") return;
-     if (!S.ordersReady) return;
-     S.orders.forEach((o) => {
-       if (o.status !== "menunggu_bayar" || expiring.has(o.id)) return;
-       if (Date.now() < payDeadline(o) + 3000) return;
-       expiring.add(o.id);
-       db.collection("orders").doc(o.id).update({ status: "kedaluwarsa", payStatus: "kedaluwarsa", updatedAt: TS() }).catch(() => expiring.delete(o.id));
-     });
-     S.payments.forEach((p) => {
-       if (p.status !== "menunggu_bayar" || expiring.has("p" + p.id)) return;
-       if (Date.now() < payDeadline(p) + 3000) return;
-       expiring.add("p" + p.id);
-       db.collection("payments").doc(p.id).update({ status: "kedaluwarsa", payStatus: "kedaluwarsa", updatedAt: TS() }).catch(() => expiring.delete("p" + p.id));
-     });
+     if (!S.ordersReady || navigator.onLine === false) return;
+     [["orders", S.orders], ["payments", S.payments]].forEach(([coll, list]) => list.forEach((x) => {
+       if (x.status === "menunggu_bayar" && Date.now() >= payDeadline(x) + 3000) expireIfStillWaiting(coll, x.id);
+     }));
    }
    setInterval(sweepExpired, 15000);
    
@@ -2239,6 +2243,7 @@
        schedule, tzOffset: Number(fd.get("tzOffset")), sessionMinutes, serviceRate, taxRate,
        payMode, payTransfer, payCash, bankName, accNo, accName, qrisUrl: S.ups.qris.url,
        requireName: fd.get("requireName") === "on",
+       showFeeAmount: fd.get("showFeeAmount") === "on",
        receiptWidth: Number(fd.get("receiptWidth")) || 58, dapurWidth: Number(fd.get("dapurWidth")) || 58, barWidth: Number(fd.get("barWidth")) || 58,
        jamBuka: open0 ? `${mm(open0.from).replace(":", ".")} - ${mm(open0.to).replace(":", ".")}` : "Tutup",
        heroImg: S.ups.hero.url, logo: S.ups.logo.url,
