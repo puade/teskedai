@@ -20,7 +20,7 @@ const Session = (() => {
   let table = null;
   let tablesConfigured = false;
   let sid = "";
-  let mode = "demo"; // demo | noTable | ok | closed | ended
+  let mode = hasDb ? "loading" : "demo"; // loading | demo | noTable | ok | closed | ended
   let attempted = false;
   let openErr = ""; // kode galat bila sesi gagal dibuka (untuk diagnosis)
   let lastSig = "";
@@ -93,7 +93,7 @@ const Session = (() => {
         mode = open ? "ended" : "closed";
       }
     }
-    const sig = [typeof Gabung !== "undefined" && Gabung.status(), mode, sid, openErr, hoursText(), cfg.payMode, cfg.payTransfer, cfg.payCash, cfg.requireName, cfg.serviceRate, cfg.taxRate, cfg.acceptOrders].join("|");
+    const sig = [typeof Gabung !== "undefined" && Gabung.status(), mode, sid, openErr, hoursText(), cfg.payMode, cfg.payTransfer, cfg.payCash, cfg.requireName, cfg.serviceRate, cfg.taxRate, cfg.showFeeAmount, cfg.acceptOrders].join("|");
     if (sig !== lastSig) { lastSig = sig; listeners.forEach((fn) => { try { fn(mode); } catch (e) { console.error(e); } }); }
   }
 
@@ -173,6 +173,7 @@ const Session = (() => {
   function blockText() {
     if (mode === "ok" && !Gabung.ok()) return "Menunggu persetujuan bergabung di meja ini.";
     if (mode === "ok" || mode === "demo") return "";
+    if (mode === "loading") return "Menyiapkan sesi meja...";
     if (mode === "noTable") return "Scan QR di mejamu untuk memesan.";
     if (mode === "closed") {
       const s = shopOpen(Date.now());
@@ -183,7 +184,7 @@ const Session = (() => {
     if (openErr && !(table && tableLive(table, Date.now()))) {
       if (openErr === "nokey") return "Tautan ini tidak memuat kunci meja. Scan QR yang tertempel di mejamu untuk memesan.";
       if (openErr === "permission-denied") return "Sesi meja tidak bisa dibuka. QR mungkin sudah diganti atau meja baru saja dipakai. Scan ulang QR di mejamu, atau minta bantuan kasir.";
-      return `Sesi meja tidak bisa dibuka (kode: ${openErr}). Scan ulang QR di mejamu, atau minta bantuan kasir.`;
+      return "Sesi meja belum bisa dibuka. Periksa koneksi internet, lalu scan ulang QR di mejamu atau minta bantuan kasir.";
     }
     return "Sesi meja ini sudah berakhir. Scan ulang QR di mejamu untuk memesan.";
   }
