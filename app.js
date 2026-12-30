@@ -400,6 +400,17 @@ function onSession() {
   hydrateIcons();
 }
 
+let lastOrder = null;
+// SEMENTARA: uji tiap syarat aturan satu per satu untuk mencari penyebab penolakan
+async function testRules() {
+  const gagal = [];
+  for (const step of ["kolom", "bayar", "nama", "harga", "biaya", "meja", "anggota", "buka"]) {
+    try { await db.collection("diag/" + step + "/t").add(lastOrder); }
+    catch (e) { gagal.push(e.code === "permission-denied" ? step : step + ":" + e.code); }
+  }
+  return gagal.join(",") || "tidak-ada";
+}
+
 // when: "now" | "later" (hanya dipakai pada mode "pilih")
 async function placeOrder(when) {
   const btn = $(when === "later" ? "#btnPayLater" : when === "now" ? "#btnPayNow" : "#btnOrder");
@@ -427,7 +438,7 @@ async function placeOrder(when) {
   if (btn) { btn.disabled = true; btn.textContent = "Mengirim..."; }
   try {
     if (typeof db !== "undefined") {
-      const ref = await db.collection("orders").add({
+      lastOrder = {
         code,
         mejaId: TABLE.id || "",
         mejaName: meja,
@@ -442,7 +453,8 @@ async function placeOrder(when) {
         sessionId: Session.sid() || "",
         fee: Session.fee(total) || {},
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
-      });
+      };
+      const ref = await db.collection("orders").add(lastOrder);
       orderId = ref.id;
     }
   } catch (e) {
@@ -674,7 +686,7 @@ async function diagnoseReject(entries) {
       if (d) selisih = Math.round((Date.now() - Date.parse(d)) / 1000);
     } catch (e2) { /* diabaikan */ }
     if (Math.abs(selisih) > 120) return `Jam HP ini meleset ${Math.round(selisih / 60)} menit. Setel tanggal & waktu ke Otomatis, lalu scan ulang QR.`;
-    return `Pesanan ditolak aturan server. Foto pesan ini: mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
+    return `Pesanan ditolak aturan server. Foto pesan ini: GAGAL=${await testRules()}, mode=${cfg.payMode || "akhir"}, transfer=${cfg.payTransfer !== false}, tunai=${cfg.payCash !== false}, jenis=${entries.length}, join=ok, sesi=ok, jamHP=${selisih}dtk`;
   } catch (e) { console.warn("[Bohulo Camp] diagnosis gagal:", e && (e.code || e.message)); return "Server menolak, dan pengecekan gagal: " + (e && (e.code || e.message)); }
   return "";
 }
